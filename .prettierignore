@@ -1,0 +1,25 @@
+# 依赖目录 / Dependencies
+node_modules
+**/node_modules
+
+# 构建输出 / Build Output
+dist
+build
+.next
+out
+
+# 日志文件 / Log Files
+*.log
+
+# 环境变量文件 / Environment Files
+.env
+.env.*
+
+# 锁文件 / Lock Files
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# 其他 / Others
+coverage
+.nyc_output

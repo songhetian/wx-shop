@@ -1,0 +1,183 @@
+version: '3.8'
+
+services:
+  # ========================================
+  # MySQL 数据库服务 / MySQL Database Service
+  # ========================================
+  mysql:
+    image: mysql:8.0
+    container_name: weixin-shop-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DATABASE_PASSWORD}
+      MYSQL_DATABASE: ${DATABASE_NAME}
+      MYSQL_USER: ${DATABASE_USERNAME}
+      MYSQL_PASSWORD: ${DATABASE_PASSWORD}
+      TZ: Asia/Shanghai
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/mysql/conf.d:/etc/mysql/conf.d
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d
+    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    networks:
+      - weixin-shop-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DATABASE_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ========================================
+  # Redis 缓存服务 / Redis Cache Service
+  # ========================================
+  redis:
+    image: redis:7-alpine
+    container_name: weixin-shop-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+      - ./docker/redis/redis.conf:/usr/local/etc/redis/redis.conf
+    command: redis-server /usr/local/etc/redis/redis.conf
+    networks:
+      - weixin-shop-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ========================================
+  # Medusa 服务端 / Medusa Backend Service
+  # ========================================
+  medusa-backend:
+    build:
+      context: ./medusa-backend
+      dockerfile: Dockerfile
+    container_name: weixin-shop-medusa
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV}
+      PORT: ${PORT}
+      DATABASE_TYPE: ${DATABASE_TYPE}
+      DATABASE_HOST: ${DATABASE_HOST}
+      DATABASE_PORT: ${DATABASE_PORT}
+      DATABASE_USERNAME: ${DATABASE_USERNAME}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD}
+      DATABASE_NAME: ${DATABASE_NAME}
+      REDIS_URL: ${REDIS_URL}
+      JWT_SECRET: ${JWT_SECRET}
+      COOKIE_SECRET: ${COOKIE_SECRET}
+      ADMIN_CORS: ${ADMIN_CORS}
+    ports:
+      - "${PORT}:${PORT}"
+    volumes:
+      - ./medusa-backend:/app
+      - /app/node_modules
+      - medusa_uploads:/app/uploads
+      - medusa_logs:/app/logs
+    networks:
+      - weixin-shop-network
+    command: npm run dev
+
+  # ========================================
+  # Web 管理后台 / Admin Portal
+  # ========================================
+  admin-portal:
+    build:
+      context: ./admin-portal
+      dockerfile: Dockerfile
+    container_name: weixin-shop-admin
+    restart: unless-stopped
+    depends_on:
+      - medusa-backend
+    environment:
+      NODE_ENV: ${NODE_ENV}
+      REACT_APP_MEDUSA_BACKEND_URL: ${MEDUSA_BACKEND_URL}
+    ports:
+      - "${ADMIN_PORTAL_PORT}:3000"
+    volumes:
+      - ./admin-portal:/app
+      - /app/node_modules
+    networks:
+      - weixin-shop-network
+    command: npm start
+
+  # ========================================
+  # 微信小程序开发服务器 / Mini-Program Dev Server
+  # ========================================
+  mini-program:
+    build:
+      context: ./mini-program
+      dockerfile: Dockerfile
+    container_name: weixin-shop-miniprogram
+    restart: unless-stopped
+    depends_on:
+      - medusa-backend
+    environment:
+      NODE_ENV: ${NODE_ENV}
+      TARO_APP_API_URL: ${MEDUSA_BACKEND_URL}
+    ports:
+      - "${MINI_PROGRAM_PORT}:3000"
+    volumes:
+      - ./mini-program:/app
+      - /app/node_modules
+    networks:
+      - weixin-shop-network
+    command: npm run dev:weapp
+
+  # ========================================
+  # Nginx 反向代理 / Nginx Reverse Proxy
+  # ========================================
+  nginx:
+    image: nginx:alpine
+    container_name: weixin-shop-nginx
+    restart: unless-stopped
+    depends_on:
+      - medusa-backend
+      - admin-portal
+    ports:
+      - "${NGINX_HTTP_PORT}:80"
+      - "${NGINX_HTTPS_PORT}:443"
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./docker/nginx/conf.d:/etc/nginx/conf.d
+      - ./docker/nginx/ssl:/etc/nginx/ssl
+      - nginx_logs:/var/log/nginx
+    networks:
+      - weixin-shop-network
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+# ========================================
+# 数据卷定义 / Volume Definitions
+# ========================================
+volumes:
+  mysql_data:
+    driver: local
+  redis_data:
+    driver: local
+  medusa_uploads:
+    driver: local
+  medusa_logs:
+    driver: local
+  nginx_logs:
+    driver: local
+
+# ========================================
+# 网络定义 / Network Definitions
+# ========================================
+networks:
+  weixin-shop-network:
+    driver: bridge

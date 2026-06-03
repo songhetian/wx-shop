@@ -1,0 +1,12 @@
+node_modules
+npm-debug.log
+dist
+.tea
+.env
+.env.*
+.git
+.gitignore
+README.md
+.vscode
+.idea
+*.log
